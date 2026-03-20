@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Super Mario Clone</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #222;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            background: linear-gradient(180deg, #87CEEB 0%, #E0F6FF 100%);
+            /* 天空背景 */
+        }
+
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-size: 28px;
+            font-weight: 900;
+            text-shadow: 2px 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+            letter-spacing: 2px;
+        }
+
+        #instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: white;
+            font-size: 16px;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 10px 20px;
+            border-radius: 20px;
+            pointer-events: none;
+            text-shadow: 1px 1px 2px black;
+            font-weight: bold;
+        }
+
+        #game-over {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #FF2400;
+            z-index: 100;
+            backdrop-filter: blur(5px);
+        }
+
+        #game-over h1 {
+            font-size: 80px;
+            margin: 0;
+            text-shadow: 4px 4px 0 #000;
+            letter-spacing: 10px;
+            animation: pulse 1s infinite alternate;
+        }
+
+        #game-over button {
+            margin-top: 30px;
+            padding: 15px 40px;
+            font-size: 24px;
+            background: #FFD700;
+            border: 4px solid #000;
+            cursor: pointer;
+            font-weight: bold;
+            border-radius: 10px;
+            transition: transform 0.2s;
+        }
+
+        #game-over button:hover {
+            transform: scale(1.1);
+            background: #FFF;
+        }
+
+        @keyframes pulse {
+            from { transform: scale(1); }
+            to { transform: scale(1.05); }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="480"></canvas>
+        <div id="ui">SCORE: <span id="scoreText">0</span> | LIVES: <span id="livesText">1</span></div>
+        <div id="instructions">按 [左/右方向鍵] 移動，[上]跳躍。撞擊問號磚塊獲得能量！</div>
+        
+        <div id="game-over">
+            <h1>GAME OVER</h1>
+            <p style="color: white; font-size: 20px;">您的分數: <span id="finalScore">0</span></p>
+            <button onclick="resetGame()">重新開始</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreText = document.getElementById('scoreText');
+        const livesText = document.getElementById('livesText');
+        let lives = 3;
+        let isGameOver = false;
+
+        // 遊戲常數設定
+        const GRAVITY = 0.6;
+        const FRICTION = 0.8;
+        const GAME_WIDTH = canvas.width;
+        const GAME_HEIGHT = canvas.height;
+
+        // 鍵盤輸入狀態
+        const keys = {
+            ArrowLeft: false,
+            ArrowRight: false,
+            ArrowUp: false,
+            Space: false
+        };
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = true;
+            if (e.code === 'ArrowRight') keys.ArrowRight = true;
+            if (e.code === 'ArrowUp') keys.ArrowUp = true;
+            if (e.code === 'Space') keys.Space = true;
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = false;
+            if (e.code === 'ArrowRight') keys.ArrowRight = false;
+            if (e.code === 'ArrowUp') keys.ArrowUp = false;
+            if (e.code === 'Space') keys.Space = false;
+        });
+
+        // 玩家類別
+        class Player {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.width = 32;
+                this.height = 40;
+                this.vx = 0;
+                this.vy = 0;
+                this.speed = 6;
+                this.jumpPower = -15.5; // 增加跳躍力
+                this.grounded = false;
+                this.color = '#E52521'; // 瑪利歐紅
+                this.facingRight = true;
+            }
+
+            update() {
+                // 左右移動
+                if (keys.ArrowLeft) {
+                    this.vx -= 1;
+                    this.facingRight = false;
+                }
+                if (keys.ArrowRight) {
+                    this.vx += 1;
+                    this.facingRight = true;
+                }
+
+                // 套用摩擦力與最高速度限制
+                this.vx *= FRICTION;
+                if (this.vx > this.speed) this.vx = this.speed;
+                if (this.vx < -this.speed) this.vx = -this.speed;
+
+                // 跳躍
+                if ((keys.ArrowUp || keys.Space) && this.grounded) {
+                    this.vy = this.jumpPower;
+                    this.grounded = false;
+                }
+
+                // 套用重力
+                this.vy += GRAVITY;
+
+                // 預測下一步的座標
+                let nextX = this.x + this.vx;
+                let nextY = this.y + this.vy;
+
+                this.grounded = false;
+
+                // 碰撞偵測（與平台/地面）
+                for (let platform of platforms) {
+                    // AABB 碰撞測試 (Axis-Aligned Bounding Box)
+                    if (nextX < platform.x + platform.width &&
+                        nextX + this.width > platform.x &&
+                        nextY < platform.y + platform.height &&
+                        nextY + this.height > platform.y) {
+
+                        // 根據目前速度判斷從哪個方向撞到
+                        // 從上方落下撞擊地面
+                        if (this.vy > 0 && this.y + this.height <= platform.y) {
+                            nextY = platform.y - this.height;
+                            this.vy = 0;
+                            this.grounded = true;
+                        }
+                        // 從下方往上撞到天花板/磚塊底部
+                        else if (this.vy < 0 && this.y >= platform.y + platform.height) {
+                            nextY = platform.y + platform.height;
+                            this.vy = 0;
+                        }
+                        // 水平碰撞（撞到牆壁）
+                        else if (this.vx > 0 && this.x + this.width <= platform.x) {
+                            nextX = platform.x - this.width;
+                            this.vx = 0;
+                        } else if (this.vx < 0 && this.x >= platform.x + platform.width) {
+                            nextX = platform.x + platform.width;
+                            this.vx = 0;
+                        }
+                    }
+                }
+
+                // --- 新增：與問號方塊的碰撞 ---
+                for (let block of blocks) {
+                    if (nextX < block.x + block.width &&
+                        nextX + this.width > block.x &&
+                        nextY < block.y + block.height &&
+                        nextY + this.height > block.y) {
+                        
+                        // 從下方往上撞 (馬力歐經典動作)
+                        if (this.vy < 0 && this.y >= block.y + block.height) {
+                            nextY = block.y + block.height;
+                            this.vy = 1; // 彈回來
+                            block.onHit();
+                        } 
+                        // 其他方向視同平台處理
+                        else if (this.vy > 0 && this.y + this.height <= block.y) {
+                            nextY = block.y - this.height;
+                            this.vy = 0;
+                            this.grounded = true;
+                        } else if (this.vx > 0 && this.x + this.width <= block.x) {
+                            nextX = block.x - this.width;
+                            this.vx = 0;
+                        } else if (this.vx < 0 && this.x >= block.x + block.width) {
+                            nextX = block.x + block.width;
+                            this.vx = 0;
+                        }
+                    }
+                }
+
+                // 防止玩家往回走超出左邊邊界
+                if (nextX < 0) {
+                    nextX = 0;
+                    this.vx = 0;
+                }
+
+                this.x = nextX;
+                this.y = nextY;
+
+                // 死亡判定（掉出畫面下方）
+                if (this.y > GAME_HEIGHT) {
+                    this.die();
+                }
+            }
+
+            die() {
+                lives--;
+                livesText.innerText = lives;
+                if (lives < 0) {
+                    isGameOver = true;
+                    // 顯示 Game Over 畫面
+                    document.getElementById('finalScore').innerText = scoreText.innerText;
+                    document.getElementById('game-over').style.display = 'flex';
+                } else {
+                    // 重置玩家座標與相機回起點
+                    this.x = 50;
+                    this.y = 50;
+                    this.vx = 0;
+                    this.vy = 0;
+                    camera.x = 0;
+                }
+            }
+
+            draw(ctx, camX) {
+                ctx.save();
+                // 簡單的走路動畫效果 (水平位移)
+                let walkOffset = Math.sin(Date.now() / 100) * 2;
+                
+                // 1. 繪製身體 (紅色外衣)
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x - camX, this.y, this.width, this.height);
+
+                // 2. 繪製吊帶褲 (藍色)
+                ctx.fillStyle = '#00439B';
+                ctx.fillRect(this.x - camX, this.y + 22, this.width, 18);
+                // 吊帶
+                ctx.fillRect(this.x - camX + 4, this.y + 15, 6, 10);
+                ctx.fillRect(this.x - camX + 22, this.y + 15, 6, 10);
+
+                // 3. 繪製頭部 (膚色)
+                ctx.fillStyle = '#FFCC99';
+                let headX = this.facingRight ? this.x - camX + 8 : this.x - camX + 8;
+                ctx.fillRect(headX, this.y - 4, 20, 20);
+
+                // 4. 繪製帽子
+                ctx.fillStyle = this.color;
+                ctx.fillRect(headX - 4, this.y - 8, 28, 8); // 帽頂
+                let brimX = this.facingRight ? headX + 16 : headX - 8;
+                ctx.fillRect(brimX, this.y - 4, 12, 4); // 帽沿
+
+                // 5. 繪製鬍鬚與眼睛
+                ctx.fillStyle = 'black';
+                let eyeX = this.facingRight ? headX + 14 : headX + 4;
+                ctx.fillRect(eyeX, headX > 0 ? this.y + 2 : this.y + 2, 4, 4); // 眼睛
+                
+                ctx.fillStyle = '#4B2500'; // 咖啡色鬍鬚
+                let mustacheX = this.facingRight ? headX + 12 : headX;
+                ctx.fillRect(mustacheX, headX > 0 ? this.y + 10 : this.y + 10, 10, 4);
+
+                // 6. 繪製手與腳
+                ctx.fillStyle = '#8B4513'; // 鞋子
+                let leftFootX = this.x - camX - (this.vx < 0 ? walkOffset : 0);
+                let rightFootX = this.x - camX + 18 + (this.vx > 0 ? walkOffset : 0);
+                ctx.fillRect(leftFootX, headX > 0 ? this.y + 36 : this.y + 36, 14, 8);
+                ctx.fillRect(rightFootX, headX > 0 ? this.y + 36 : this.y + 36, 14, 8);
+                
+                ctx.restore();
+            }
+        }
+
+        // 平台/地形類別
+        class Platform {
+            constructor(x, y, width, height, type = 'ground') {
+                this.x = x;
+                this.y = y;
+                this.width = width;
+                this.height = height;
+                this.type = type;
+            }
+
+            draw(ctx, camX) {
+                // 只繪製在畫面內的物件 (Culling)
+                if (this.x - camX > GAME_WIDTH || this.x + this.width - camX < 0) return;
+
+                if (this.type === 'ground') {
+                    // 泥土顏色
+                    ctx.fillStyle = '#C84C0C';
+                    ctx.fillRect(this.x - camX, this.y, this.width, this.height);
+
+                    // 邊框
+                    ctx.strokeStyle = '#000';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(this.x - camX, this.y, this.width, this.height);
+
+                    // 草皮/上方亮色
+                    ctx.fillStyle = '#F8B88C';
+                    ctx.fillRect(this.x - camX, this.y, this.width, 10);
+
+                } else if (this.type === 'block') {
+                    // 磚塊
+                    ctx.fillStyle = '#CC4A14';
+                    ctx.fillRect(this.x - camX, this.y, this.width, this.height);
+                    ctx.strokeStyle = '#000';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(this.x - camX, this.y, this.width, this.height);
+
+                    // 畫磚塊的紋路
+                    ctx.beginPath();
+                    ctx.moveTo(this.x - camX + 10, this.y);
+                    ctx.lineTo(this.x - camX + 10, this.y + this.height);
+                    ctx.moveTo(this.x - camX + 20, this.y);
+                    ctx.lineTo(this.x - camX + 20, this.y + this.height);
+                    ctx.moveTo(this.x - camX, this.y + 10);
+                    ctx.lineTo(this.x - camX + this.width, this.y + 10);
+                    ctx.stroke();
+                }
+            }
+        }
+
+        // 金幣類別
+        class Coin {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.radius = 12;
+                this.collected = false;
+                this.animOffset = Math.random() * Math.PI * 2;
+            }
+            update() {
+                this.animOffset += 0.1;
+            }
+            draw(ctx, camX) {
+                if (this.collected || this.x - camX > GAME_WIDTH || this.x - camX < -50) return;
+                let drawY = this.y + Math.sin(this.animOffset) * 5;
+                ctx.fillStyle = '#FFD700'; // 金黃色
+                ctx.beginPath();
+                ctx.arc(this.x - camX, drawY, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                // 閃亮特效
+                ctx.fillStyle = 'rgba(255,255,255,0.6)';
+                ctx.beginPath();
+                ctx.arc(this.x - camX - 4, drawY - 4, 3, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.strokeStyle = '#DAA520';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+        }
+
+        // 食人花類別
+        class PiranhaPlant {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.width = 40;
+                this.height = 50;
+                this.animOffset = Math.random() * Math.PI * 2;
+            }
+            update() {
+                this.animOffset += 0.05;
+            }
+            draw(ctx, camX) {
+                if (this.x - camX > GAME_WIDTH || this.x - camX < -50) return;
+                let drawY = this.y + Math.sin(this.animOffset) * 15; // 探出水管的動畫
+
+                // 下半部水管
+                ctx.fillStyle = '#228B22'; // 綠色水管
+                ctx.fillRect(this.x - camX, this.y + 20, this.width, 60);
+                ctx.fillStyle = '#006400'; // 水管邊緣
+                ctx.fillRect(this.x - camX - 5, this.y + 20, this.width + 10, 15);
+
+                // 花頭
+                ctx.fillStyle = '#DC143C';
+                ctx.beginPath();
+                ctx.arc(this.x - camX + this.width / 2, drawY, 20, 0, Math.PI);
+                ctx.fill();
+
+                // 牙齒
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                let startX = this.x - camX + this.width / 2 - 20;
+                ctx.moveTo(startX, drawY);
+                ctx.lineTo(startX + 10, drawY + 10);
+                ctx.lineTo(startX + 20, drawY);
+                ctx.lineTo(startX + 30, drawY + 10);
+                ctx.lineTo(startX + 40, drawY);
+                ctx.fill();
+
+                // 假水管蓋子
+                ctx.fillStyle = '#228B22';
+                ctx.fillRect(this.x - camX - 5, this.y + 20, this.width + 10, 15);
+            }
+        }
+
+        // 初始化地圖與物件
+        const platforms = [];
+        const coins = [];
+        const enemies = [];
+        const blocks = [];
+        const mushrooms = [];
+        const LEVEL_LENGTH = 10000;
+
+        // 問號方塊類別
+        class QuestionBlock {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.width = 40;
+                this.height = 40;
+                this.hit = false;
+            }
+            draw(ctx, camX) {
+                if (this.x - camX > GAME_WIDTH || this.x - camX < -50) return;
+                
+                // 方塊顏色 (撞過變咖啡色，沒撞過金黃色)
+                ctx.fillStyle = this.hit ? '#8B4513' : '#FFBD00';
+                ctx.fillRect(this.x - camX, this.y, this.width, this.height);
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(this.x - camX, this.y, this.width, this.height);
+                
+                if (!this.hit) {
+                    // 畫問號
+                    ctx.fillStyle = '#FFF';
+                    ctx.font = 'bold 30px Arial';
+                    ctx.fillText('?', this.x - camX + 12, this.y + 30);
+                }
+            }
+            onHit() {
+                if (!this.hit) {
+                    this.hit = true;
+                    // 50% 彈出加強蘑菇，50% 直接加一命
+                    if (Math.random() > 0.5) {
+                        mushrooms.push(new Mushroom(this.x, this.y - 40));
+                    } else {
+                        lives++;
+                        livesText.innerText = lives;
+                    }
+                }
+            }
+        }
+
+        // 蘑菇類別 (會移動的能量物件)
+        class Mushroom {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.width = 32;
+                this.height = 32;
+                this.vx = 2; // 會自動往前走
+                this.vy = 0;
+                this.collected = false;
+            }
+            update() {
+                if (this.collected) return;
+                this.vy += GRAVITY;
+                this.y += this.vy;
+                this.x += this.vx;
+
+                // 地面碰撞偵測 (讓蘑菇在地上走)
+                for (let p of platforms) {
+                    if (this.x < p.x + p.width && this.x + this.width > p.x &&
+                        this.y + this.height > p.y && this.y < p.y + p.height) {
+                        this.y = p.y - this.height;
+                        this.vy = 0;
+                    }
+                }
+            }
+            draw(ctx, camX) {
+                if (this.collected || this.x - camX > GAME_WIDTH || this.x - camX < -50) return;
+                // 畫蘑菇頭
+                ctx.fillStyle = '#FF4500'; 
+                ctx.beginPath();
+                ctx.arc(this.x - camX + 16, this.y + 12, 16, Math.PI, 0);
+                ctx.fill();
+                // 白色斑點
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                ctx.arc(this.x - camX + 8, this.y + 6, 4, 0, Math.PI * 2);
+                ctx.arc(this.x - camX + 24, this.y + 6, 4, 0, Math.PI * 2);
+                ctx.fill();
+                // 身體
+                ctx.fillStyle = '#FFE4C4';
+                ctx.fillRect(this.x - camX + 8, this.y + 12, 16, 20);
+            }
+        }
+
+        // 隨機生成地面與陷阱 (實作難度曲線)
+        let cx = 0;
+        while (cx < LEVEL_LENGTH) {
+            // 隨距離增加，地面變短，坑洞變寬
+            let difficulty = Math.min(1, cx / 8000); 
+            let width = (400 - difficulty * 150) + Math.random() * 400; 
+            let gap = (80 + difficulty * 100) + Math.random() * 100;    
+            
+            platforms.push(new Platform(cx, GAME_HEIGHT - 60, width, 60, 'ground'));
+            cx += width + gap;
+        }
+
+        // 在隨機位置加入磚塊、方塊與敵人
+        for (let i = 0; i < 60; i++) {
+            let px = 600 + Math.random() * (LEVEL_LENGTH - 800);
+            let py = GAME_HEIGHT - 160 - Math.random() * 120;
+            let pWidth = 30 + Math.floor(Math.random() * 3) * 30;
+            platforms.push(new Platform(px, py, pWidth, 30, 'block'));
+
+            // 50% 機率在磚塊上方區域生成金幣
+            if (px % 3 === 0) {
+                coins.push(new Coin(px + pWidth / 2, py - 30));
+            }
+
+            // 隨機在地面放食人花水管 (隨距離增加頻率與伸縮難度)
+            if (Math.random() > 0.6) {
+                enemies.push(new PiranhaPlant(px + 100, GAME_HEIGHT - 80));
+            }
+
+            // 問號方塊
+            if (i % 5 === 0) {
+                blocks.push(new QuestionBlock(px - 150, py - 40));
+            }
+        }
+
+        // 一開始先給幾個金幣試水溫
+        coins.push(new Coin(250, GAME_HEIGHT - 100));
+        coins.push(new Coin(300, GAME_HEIGHT - 100));
+        coins.push(new Coin(350, GAME_HEIGHT - 100));
+
+        // 建立玩家實體
+        const player = new Player(100, 100);
+
+        function resetGame() {
+            lives = 3;
+            isGameOver = false;
+            livesText.innerText = lives;
+            scoreText.innerText = "0";
+            player.x = 100;
+            player.y = 100;
+            player.vx = 0;
+            player.vy = 0;
+            camera.x = 0;
+            coins.forEach(c => c.collected = false);
+            blocks.forEach(b => b.hit = false);
+            mushrooms.length = 0; // 清空蘑菇
+            document.getElementById('game-over').style.display = 'none';
+            gameLoop(); // 重新啟動迴圈
+        }
+
+        // 相機設定 (用於畫面橫向捲動)
+        const camera = {
+            x: 0
+        };
+
+        // 繪製背景裝飾 (視差效果)
+        function drawBackground() {
+            // 畫遠山
+            ctx.fillStyle = '#4DB34D';
+            for (let i = 0; i < 15; i++) {
+                let bx = ((i * 800) - (camera.x * 0.1)) % (GAME_WIDTH + 800) - 200;
+                ctx.beginPath();
+                ctx.moveTo(bx, GAME_HEIGHT - 60);
+                ctx.lineTo(bx + 150, GAME_HEIGHT - 260);
+                ctx.lineTo(bx + 300, GAME_HEIGHT - 60);
+                ctx.fill();
+            }
+
+            // 畫灌木叢
+            ctx.fillStyle = '#73CD4B';
+            for (let i = 0; i < 20; i++) {
+                let bx = ((i * 500) - (camera.x * 0.5)) % (GAME_WIDTH + 500) - 100;
+                ctx.beginPath();
+                ctx.arc(bx, GAME_HEIGHT - 70, 30, 0, Math.PI * 2);
+                ctx.arc(bx + 25, GAME_HEIGHT - 85, 40, 0, Math.PI * 2);
+                ctx.arc(bx + 50, GAME_HEIGHT - 70, 30, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // 繪製背景雲朵（視差效果）
+        function drawClouds() {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+            for (let i = 0; i < 30; i++) {
+                // 背景捲動速度較慢 (-camera.x * 0.3)
+                let basex = ((i * 350) - (camera.x * 0.3)) % (GAME_WIDTH + 200) - 100;
+                let basey = 80 + (i % 4) * 40;
+
+                ctx.beginPath();
+                ctx.arc(basex, basey, 30, 0, Math.PI * 2);
+                ctx.arc(basex + 35, basey - 15, 40, 0, Math.PI * 2);
+                ctx.arc(basex + 70, basey, 30, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // 主要遊戲迴圈
+        function gameLoop() {
+            if (isGameOver) return; // 遊戲結束停止更新
+            // 1. 清除畫面
+            ctx.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            // 2. 更新邏輯
+            player.update();
+
+            // 更新相機位置：讓鏡頭跟隨玩家
+            let camCenter = camera.x + GAME_WIDTH / 2;
+            if (player.x > camCenter - 100) {
+                // 往右推進鏡頭
+                camera.x = player.x - GAME_WIDTH / 2 + 100;
+            } else if (player.x < camera.x + 150 && camera.x > 0) {
+                // 玩家往左走時，鏡頭稍微向左，但不要超過起點
+                camera.x = Math.max(0, player.x - 150);
+            }
+
+            // 3. 繪製畫面
+            
+            // 畫背景裝飾
+            drawBackground();
+
+            // 畫雲朵
+            drawClouds();
+
+            // 畫平台/地形
+            for (let platform of platforms) {
+                platform.draw(ctx, camera.x);
+            }
+
+            // --- 新增：更新與畫問號方塊 ---
+            for (let block of blocks) {
+                block.draw(ctx, camera.x);
+            }
+
+            // --- 新增：更新與畫蘑菇 ---
+            for (let mushroom of mushrooms) {
+                mushroom.update();
+                mushroom.draw(ctx, camera.x);
+                // 玩家吃到蘑菇
+                if (!mushroom.collected &&
+                    player.x < mushroom.x + mushroom.width &&
+                    player.x + player.width > mushroom.x &&
+                    player.y < mushroom.y + mushroom.height &&
+                    player.y + player.height > mushroom.y) {
+                    
+                    mushroom.collected = true;
+                    lives += 2; // 蘑菇比較厲害，加兩命
+                    livesText.innerText = lives;
+                    // 短暫增加玩家速度
+                    player.speed = 10;
+                    setTimeout(() => { player.speed = 6; }, 5000);
+                }
+            }
+
+            // 更新與畫金幣
+            for (let coin of coins) {
+                coin.update();
+                coin.draw(ctx, camera.x);
+                // 碰撞偵測
+                if (!coin.collected &&
+                    player.x < coin.x + coin.radius &&
+                    player.x + player.width > coin.x - coin.radius &&
+                    player.y < coin.y + coin.radius &&
+                    player.y + player.height > coin.y - coin.radius) {
+
+                    coin.collected = true;
+                    lives++;
+                    livesText.innerText = lives;
+                }
+            }
+
+            // 更新與畫食人花
+            for (let enemy of enemies) {
+                enemy.update();
+                enemy.draw(ctx, camera.x);
+
+                // 碰撞偵測 (花頭和水管)
+                let drawY = enemy.y + Math.sin(enemy.animOffset) * 15;
+                if (player.x < enemy.x + enemy.width &&
+                    player.x + player.width > enemy.x &&
+                    player.y < enemy.y + 60 &&
+                    player.y + player.height > drawY - 20) {
+
+                    player.die();
+                }
+            }
+
+            // 畫玩家
+            player.draw(ctx, camera.x);
+
+            // 4. 更新分數 (根據前進距離)
+            let newScore = Math.floor(Math.max(0, player.x / 10));
+            let currentScore = parseInt(scoreText.innerText);
+            if (newScore > currentScore) {
+                scoreText.innerText = newScore;
+            }
+
+            // 呼叫下一個 frame
+            requestAnimationFrame(gameLoop);
+        }
+
+        // 啟動遊戲
+        gameLoop();
+    </script>
+
+</body>
+
+</html>
